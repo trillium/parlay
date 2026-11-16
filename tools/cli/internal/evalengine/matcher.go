@@ -30,7 +30,7 @@ import (
 //  3. The JS `m[1]` (first capture group) vs `m[0]` (whole match) fallback for
 //     matchedText is reproduced exactly: capture group 1 is the wrapped core.
 
-const sep = `[\s,.!?;:]+`
+const sep = `[\s,.!?;:\-]+`
 const bound = `[\s,.!?;:]`
 
 // escRe escapes regex metacharacters, mirroring registry.ts:29 escRe.
@@ -98,7 +98,7 @@ func modeRegex(core string, mode MatchMode) *regexp.Regexp {
 		// cursor-truncated prefix means "$" == "at the cursor", giving the inline,
 		// recognized-mid-dictation matching discussion #246 specifies for the
 		// global edit commands (`change inside input` / `change sentence`).
-		pat = `(?i)(?:^|\s+)(` + core + `)[.!?,;]*\s*$`
+		pat = `(?i)(?:^|[\s,.!?;:]+)(` + core + `)[\s.!?,;]*$`
 	case ModeAnywhere:
 		// RE2 has no lookahead; consume the trailing boundary (see note 1).
 		pat = `(?i)(?:^|` + bound + `)(` + core + `)(?:$|` + bound + `)`

@@ -105,6 +105,10 @@ echo "$r1" | grep -q '"ok":true' && ok "plain line evaluated (engine reachable t
 r2="$(post_eval 2 'hello world send it')"
 echo "$r2" | grep -q '"timerId":"submit"' && ok "ender arms the 1s submit timer" || bad "ender did not arm the submit timer" "$r2"
 
+# 3b. dictation shapes the page's own fallback matcher accepts (hyphenated, comma-glued).
+r3="$(post_eval 3 'hello again out,send-it')"
+echo "$r3" | grep -q '"timerId":"submit"' && ok "comma-glued hyphenated ender arms the submit timer" || bad "dictated 'out,send-it' did not arm the submit timer" "$r3"
+
 # 4. the fire comes back on the stream.
 fired=0
 for _ in $(seq 1 25); do

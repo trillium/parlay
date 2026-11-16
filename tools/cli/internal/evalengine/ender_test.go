@@ -442,3 +442,37 @@ func TestCommandFileAndEndersBothAdd(t *testing.T) {
 		}
 	}
 }
+
+func TestEnderDictationVariants(t *testing.T) {
+	// The herdr page's own tail matcher (voiceSubmitFallback.ts) accepts these
+	// dictation shapes: hyphenated, comma-glued to the previous word, and a
+	// spaced punctuation run after the phrase. The server-owned path is the
+	// only one that fires while the SSE stream is healthy, so it must accept at
+	// least everything the page's local backstop does, or the same utterance
+	// submits on a flaky link and silently does nothing on a good one.
+	fire := []string{
+		"hello Send It",
+		"hello send  it",
+		"hello send, it",
+		"hello send-it",
+		"hello out,send it",
+		"hello out, send it.",
+		"hello send it ...",
+		"hello submit that .",
+		"hello Submit-That!",
+	}
+	for _, text := range fire {
+		r := eval(NewEngine(), text, 1, nil)
+		if r.Fired != "submit" || !hasVerb(r, "armTimer") {
+			t.Errorf("%q should arm submit, got fired=%q verbs=%v", text, r.Fired, verbs(r))
+		}
+	}
+	// The wider boundary must not turn word fragments or mid-buffer text into enders.
+	quiet := []string{"resubmit", "hello resubmit", "hello unsend-it", "hello send-it now", "hello out,send it now"}
+	for _, text := range quiet {
+		r := eval(NewEngine(), text, 1, nil)
+		if r.Fired == "submit" {
+			t.Errorf("%q must not arm submit", text)
+		}
+	}
+}
