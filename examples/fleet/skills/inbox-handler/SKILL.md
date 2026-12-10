@@ -111,7 +111,8 @@ when the store is empty, ready for the next poke.
 it reads the ticket's `zone:<x>` label, falling back to the serial `pi` zone.
 The `default` alias also resolves to `pi`; it never creates a per-ticket
 `mc-<id>` inbox agent. Explicit specialized zones may still launch their own
-handler agents.
+handler agents, except `voice`: the voice desk's beads dispatch nothing, so
+they sit in the store without launching, poking or being claimed by anyone.
 
 The `pi` zone routes to the store channel (`pi-inbox` for inbox,
 `<store>-inbox` otherwise) and never spawns a handler;

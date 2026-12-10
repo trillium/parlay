@@ -4,6 +4,8 @@
 #   • a git-repo zone (parlay) dispatches with --worktree AND keeps --cwd <repo>
 #   • the default/~ and pi/~ zones dispatch WITHOUT --worktree
 #   • the pi zone routes to the pi-inbox channel (the pi-harness consumer)
+#   • the voice zone, by label or argument, exits 0 having neither spawned
+#     nor sent anything (voice desk beads sit in the store untouched)
 # ...and the beads-required binding (robots-aswz class):
 #   • --bead <store-qualified id> is always passed, so `parlay spawn`'s
 #     beads-required gate cannot refuse the launch with exit 2
@@ -58,6 +60,10 @@ if [ "$1" = show ]; then
   id=$2
   case "$id" in inbox-*) : ;; *) id="inbox-$id" ;; esac
   printf '%s\n' "o $id · Fix the thing   [P2 · OPEN]"
+  # inbox-voice is a voice desk bead: its zone arrives as bd show prints labels.
+  if [ "$id" = inbox-voice ]; then
+    printf '\n%s\n' "LABELS: zone:voice"
+  fi
 fi
 EOF
 
@@ -139,6 +145,23 @@ if grep -Fxq -- 'INBOX_POKE v1: new inbox work may be available. Run the serial 
 else
   fault "bare ticket id did not emit the worker poke"
 fi
+
+# --- case 5: the voice zone dispatches nothing ---------------------------------
+# The voice desk's beads sit in the real inbox store; a created voice bead must
+# reach no handler. robots-watch calls `inbox-dispatch <id>` with no zone, so
+# the label path is the one that runs in production; the argument path is the
+# manual one. An empty capture means the parlay stub saw no spawn and no send.
+for args in "inbox-voice" "inbox-test voice"; do
+  : > "$CAPTURE"
+  rc=0
+  # shellcheck disable=SC2086 # $args is a deliberate word list.
+  bash "$SCRIPT" $args >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ] && [ ! -s "$CAPTURE" ]; then
+    pass "voice zone ($args) exited 0 and dispatched nothing"
+  else
+    fault "voice zone ($args) exited $rc or reached parlay"
+  fi
+done
 
 if [ "$fail" -eq 0 ]; then
   echo "ALL PASS"
