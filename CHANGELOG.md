@@ -3,6 +3,7 @@
 ## Unreleased
 
 - feat(server): push the stored draft once on SSE connect as a non-mutating `draft_snapshot` frame (`{text, clientId, updatedAt}`, `text: ""` when none is stored) to connections that declare `accepts.draft_snapshot` (opt-in by that exact type, so the panel, which accepts `draft`, is unaffected); documents `GET /api/chat/draft` and the new connect-only frame.
+- feat(fleet): `inbox-dispatch` dispatches nothing for beads in zone `voice` (by `zone:voice` label or zone argument), so the voice desk's beads can sit in the inbox store without launching a Mechanic or poking a worker.
 
 ## 2026-08-26 — session 8ca540c1
 

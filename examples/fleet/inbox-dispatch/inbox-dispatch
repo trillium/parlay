@@ -26,7 +26,8 @@
 # Zone -> handler-agent routing lives in the table below. If no zone is given,
 # the inbox is routed to the serial pi-harness consumer. An explicit
 # `zone:<x>` may opt into another specialized handler, but inbox tickets never
-# use a per-ticket default agent.
+# use a per-ticket default agent. The `voice` zone is parked: its beads exit
+# without launching or poking anything (see the voice guard below).
 #
 # The `pi` zone is the pi-harness consumer: it routes to the single
 # `pi-inbox` channel, which a pi harness keeps a `parlay listen` poll loop on.
@@ -149,6 +150,18 @@ fi
 # create a per-ticket mc-<store>-* identity merely because a ticket lacks a zone.
 [ -z "$ZONE" ] && ZONE=pi
 [ "$ZONE" = default ] && ZONE=pi
+
+# --- voice is a parked zone: its beads dispatch nothing -----------------------
+# The voice desk keeps its beads in the real store so they are durable and
+# visible, but they are not dispatch work. Without this exit `voice` falls to
+# the catch-all routing entry and launches a Mechanic for every voice bead.
+# The serial Pi worker already leaves specialized zones alone, so after this
+# exit nothing is launched, poked or claimed for them.
+if [ "$ZONE" = voice ]; then
+  echo "skip: $TICKET is in zone voice — voice desk beads dispatch nothing"
+  exit 0
+fi
+
 ENTRY="$(zone_entry "$ZONE")"
 IFS='|' read -r AGENT NAME COLOR CWD <<<"$ENTRY"
 
