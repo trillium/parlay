@@ -81,8 +81,99 @@ func writeInboxOffset(n int64) {
 	}
 }
 
-// inboxTick is one tail pass: dispatch every new inbox-created id, persist
-// the advanced offset.
+// inboxTailDispatch is the wake-up the tail fires per new id; a var so
+// tests can observe dispatches without running inbox-dispatch.
+var inboxTailDispatch = dispatchInbox
+
+// inboxSeenCap bounds the announced-id ledger: old ids age out FIFO. The
+// ledger only has to outlive one rewrite of the events file, not history.
+const inboxSeenCap = 4096
+
+func inboxSeenPath() string {
+	return filepath.Join(stateDir(), "inbox-tail-seen")
+}
+
+// inboxSeen is the persisted, ordered ledger of ids the tail has already
+// announced (or found already present when it started tracking).
+type inboxSeen struct {
+	order []string
+	set   map[string]bool
+}
+
+func (s *inboxSeen) add(id string) {
+	if s.set[id] {
+		return
+	}
+	s.set[id] = true
+	s.order = append(s.order, id)
+	if over := len(s.order) - inboxSeenCap; over > 0 {
+		for _, old := range s.order[:over] {
+			delete(s.set, old)
+		}
+		s.order = append([]string(nil), s.order[over:]...)
+	}
+}
+
+// readInboxSeen loads the ledger. With no ledger yet (first run, or the
+// first run after upgrading to a ledgered tail), it seeds from the events
+// file's first `consumed` bytes: every id there was already behind the
+// persisted offset, so it was announced (or deliberately skipped) before.
+func readInboxSeen(eventsPath string, consumed int64) *inboxSeen {
+	s := &inboxSeen{set: map[string]bool{}}
+	data, err := os.ReadFile(inboxSeenPath())
+	if err == nil {
+		for _, id := range strings.Split(string(data), "\n") {
+			if id = strings.TrimSpace(id); id != "" {
+				s.add(id)
+			}
+		}
+		return s
+	}
+	if consumed <= 0 {
+		return s
+	}
+	raw, err := os.ReadFile(eventsPath)
+	if err != nil {
+		return s
+	}
+	if int64(len(raw)) > consumed {
+		raw = raw[:consumed]
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if id, ok := parseInboxCreatedID(line); ok {
+			s.add(id)
+		}
+	}
+	return s
+}
+
+func writeInboxSeen(s *inboxSeen) {
+	dir := stateDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		panic(err)
+	}
+	tmp := filepath.Join(dir, fmt.Sprintf(".inbox-tail-seen.%d.tmp", os.Getpid()))
+	body := strings.Join(s.order, "\n")
+	if body != "" {
+		body += "\n"
+	}
+	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
+		panic(err)
+	}
+	if err := os.Rename(tmp, inboxSeenPath()); err != nil {
+		panic(err)
+	}
+}
+
+// inboxTick is one tail pass: dispatch every genuinely new inbox-created
+// id, persist the advanced offset.
+//
+// Only ids with the inbox- prefix are ever dispatched (parseInboxCreatedID);
+// any other store's id in the feed is skipped. And an id already in the
+// seen ledger is never dispatched again: when the events file is rewritten
+// (a store reconnect or local-fallback reconcile re-exporting it),
+// readNewLines rewinds to offset 0 and hands back the whole file, and
+// without the ledger every old bead would be re-announced as new.
 func inboxTick(verbose bool) {
 	path := inboxEventsPath()
 	fallback := int64(0)
@@ -91,11 +182,30 @@ func inboxTick(verbose bool) {
 	}
 	start := readInboxOffset(fallback)
 	lines, offset := readNewLines(path, start)
-	for _, line := range lines {
-		if id, ok := parseInboxCreatedID(line); ok {
-			dispatchInbox(id, verbose)
-		} else if verbose {
-			fmt.Fprintln(os.Stderr, "inbox-tail: skip unparseable line")
+	if len(lines) > 0 {
+		seen := readInboxSeen(path, start)
+		_, ledgerErr := os.Stat(inboxSeenPath())
+		changed := os.IsNotExist(ledgerErr)
+		for _, line := range lines {
+			id, ok := parseInboxCreatedID(line)
+			if !ok {
+				if verbose {
+					fmt.Fprintln(os.Stderr, "inbox-tail: skip line without an inbox- id")
+				}
+				continue
+			}
+			if seen.set[id] {
+				if verbose {
+					fmt.Fprintf(os.Stderr, "inbox-tail: skip already-announced %s\n", id)
+				}
+				continue
+			}
+			seen.add(id)
+			changed = true
+			inboxTailDispatch(id, verbose)
+		}
+		if changed {
+			writeInboxSeen(seen)
 		}
 	}
 	if offset != start {
