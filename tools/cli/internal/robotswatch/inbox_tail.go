@@ -109,8 +109,9 @@ func (s *inboxSeen) add(id string) {
 
 // readInboxSeen loads the ledger. With no ledger yet (first run, or the
 // first run after upgrading to a ledgered tail), it seeds from the events
-// file's first `consumed` bytes: every id there was already behind the
-// persisted offset, so it was announced (or deliberately skipped) before.
+// file's first `consumed` bytes (the whole file if it is now shorter):
+// every id there was already behind the persisted offset, so it was
+// announced (or deliberately skipped) before.
 // seeded reports that no ledger was loaded, so the caller must persist one.
 func readInboxSeen(eventsPath string, consumed int64) (s *inboxSeen, seeded bool) {
 	s = &inboxSeen{set: map[string]bool{}}
@@ -130,13 +131,14 @@ func readInboxSeen(eventsPath string, consumed int64) (s *inboxSeen, seeded bool
 	if err != nil {
 		return s, true
 	}
-	// A file now shorter than the consumed offset was rewritten since the
-	// pre-ledger tail last read it: its prefix is not what was consumed, and
-	// seeding from it would silently mark genuinely new ids as announced.
-	if int64(len(raw)) < consumed {
-		return s, true
+	// A file now shorter than the consumed offset was rewritten (a reconcile)
+	// since the pre-ledger tail last read it, so every inbox- id in it is
+	// seeded as already announced rather than replayed. The tradeoff: a
+	// genuinely new bead hidden by this one-time seed is not dispatched by
+	// the tail, and the robots-watch a2 poll reconciler catches it instead.
+	if int64(len(raw)) > consumed {
+		raw = raw[:consumed]
 	}
-	raw = raw[:consumed]
 	for _, line := range strings.Split(string(raw), "\n") {
 		if id, ok := parseInboxCreatedID(line); ok {
 			s.add(id)

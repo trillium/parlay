@@ -229,17 +229,21 @@ func TestInboxTickReconcileOfManyBeadsReplaysNothing(t *testing.T) {
 	}
 }
 
-// A file rewritten shorter than the pre-ledger offset is not the content
-// that offset consumed, so its ids are not seeded as already announced.
-func TestInboxTickSkipsUpgradeSeedWhenFileShrankBelowOffset(t *testing.T) {
+// Upgrading onto a host with a pre-ledger offset and no ledger, then a
+// reconcile that rewrites the file shorter while re-exporting old inbox
+// beads, must replay none of them.
+func TestInboxTickUpgradeThenShrinkingReconcileReplaysNothing(t *testing.T) {
 	events, dispatched := inboxTailHarness(t)
-	mustWriteFile(t, events, eventLines("inbox-old1", "inbox-old2", "inbox-old3"))
+	mustWriteFile(t, events, eventLines("inbox-old1", "inbox-old2", "inbox-old3", "task-oxsbt"))
 	startInboxTailAtEOF(t, events)
 
-	mustWriteFile(t, events, `{"id":"inbox-new1"}`+"\n")
+	mustWriteFile(t, events, `{"id":"inbox-old3"}`+"\n"+`{"id":"task-oxsbt"}`+"\n"+`{"id":"inbox-old1"}`+"\n")
 	inboxTick(false)
 
-	if want := []string{"inbox-new1"}; !reflect.DeepEqual(*dispatched, want) {
-		t.Fatalf("dispatched %v, want %v", *dispatched, want)
+	if len(*dispatched) != 0 {
+		t.Fatalf("post-upgrade shrinking reconcile re-announced %v, want nothing", *dispatched)
+	}
+	if _, err := os.Stat(inboxSeenPath()); err != nil {
+		t.Fatalf("expected a seeded ledger after the reconcile, stat err=%v", err)
 	}
 }
