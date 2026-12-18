@@ -85,16 +85,15 @@ func writeInboxOffset(n int64) {
 // tests can observe dispatches without running inbox-dispatch.
 var inboxTailDispatch = dispatchInbox
 
-// inboxSeenCap bounds the announced-id ledger: old ids age out FIFO. The
-// ledger only has to outlive one rewrite of the events file, not history.
-const inboxSeenCap = 4096
-
 func inboxSeenPath() string {
 	return filepath.Join(stateDir(), "inbox-tail-seen")
 }
 
 // inboxSeen is the persisted, ordered ledger of ids the tail has already
-// announced (or found already present when it started tracking).
+// announced (or found already present when it started tracking). It is
+// never trimmed: a rewrite can re-export every inbox bead the store holds,
+// so an id dropped from the ledger is an id a reconcile would replay. It
+// holds one short line per inbox bead, smaller than the events file itself.
 type inboxSeen struct {
 	order []string
 	set   map[string]bool
@@ -106,20 +105,15 @@ func (s *inboxSeen) add(id string) {
 	}
 	s.set[id] = true
 	s.order = append(s.order, id)
-	if over := len(s.order) - inboxSeenCap; over > 0 {
-		for _, old := range s.order[:over] {
-			delete(s.set, old)
-		}
-		s.order = append([]string(nil), s.order[over:]...)
-	}
 }
 
 // readInboxSeen loads the ledger. With no ledger yet (first run, or the
 // first run after upgrading to a ledgered tail), it seeds from the events
 // file's first `consumed` bytes: every id there was already behind the
 // persisted offset, so it was announced (or deliberately skipped) before.
-func readInboxSeen(eventsPath string, consumed int64) *inboxSeen {
-	s := &inboxSeen{set: map[string]bool{}}
+// seeded reports that no ledger was loaded, so the caller must persist one.
+func readInboxSeen(eventsPath string, consumed int64) (s *inboxSeen, seeded bool) {
+	s = &inboxSeen{set: map[string]bool{}}
 	data, err := os.ReadFile(inboxSeenPath())
 	if err == nil {
 		for _, id := range strings.Split(string(data), "\n") {
@@ -127,24 +121,28 @@ func readInboxSeen(eventsPath string, consumed int64) *inboxSeen {
 				s.add(id)
 			}
 		}
-		return s
+		return s, false
 	}
 	if consumed <= 0 {
-		return s
+		return s, true
 	}
 	raw, err := os.ReadFile(eventsPath)
 	if err != nil {
-		return s
+		return s, true
 	}
-	if int64(len(raw)) > consumed {
-		raw = raw[:consumed]
+	// A file now shorter than the consumed offset was rewritten since the
+	// pre-ledger tail last read it: its prefix is not what was consumed, and
+	// seeding from it would silently mark genuinely new ids as announced.
+	if int64(len(raw)) < consumed {
+		return s, true
 	}
+	raw = raw[:consumed]
 	for _, line := range strings.Split(string(raw), "\n") {
 		if id, ok := parseInboxCreatedID(line); ok {
 			s.add(id)
 		}
 	}
-	return s
+	return s, true
 }
 
 func writeInboxSeen(s *inboxSeen) {
@@ -183,9 +181,7 @@ func inboxTick(verbose bool) {
 	start := readInboxOffset(fallback)
 	lines, offset := readNewLines(path, start)
 	if len(lines) > 0 {
-		seen := readInboxSeen(path, start)
-		_, ledgerErr := os.Stat(inboxSeenPath())
-		changed := os.IsNotExist(ledgerErr)
+		seen, changed := readInboxSeen(path, start)
 		for _, line := range lines {
 			id, ok := parseInboxCreatedID(line)
 			if !ok {

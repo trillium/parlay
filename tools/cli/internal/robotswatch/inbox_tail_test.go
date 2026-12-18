@@ -169,7 +169,14 @@ func TestInboxTickSeedsLedgerFromConsumedPrefixOnUpgrade(t *testing.T) {
 		t.Fatalf("expected no ledger before first tick, stat err=%v", err)
 	}
 
-	mustWriteFile(t, events, `{"id":"inbox-old2"}`+"\n"+`{"id":"inbox-old1"}`+"\n")
+	mustAppendFile(t, events, eventLines("inbox-new1"))
+	inboxTick(false)
+	if want := []string{"inbox-new1"}; !reflect.DeepEqual(*dispatched, want) {
+		t.Fatalf("first ledgered pass dispatched %v, want %v", *dispatched, want)
+	}
+	*dispatched = nil
+
+	mustWriteFile(t, events, `{"id":"inbox-old2"}`+"\n"+`{"id":"inbox-new1"}`+"\n"+`{"id":"inbox-old1"}`+"\n")
 	inboxTick(false)
 
 	if len(*dispatched) != 0 {
@@ -191,15 +198,48 @@ func TestInboxTickDedupesWithinOnePass(t *testing.T) {
 	}
 }
 
-func TestInboxSeenLedgerIsBounded(t *testing.T) {
-	s := &inboxSeen{set: map[string]bool{}}
-	for i := 0; i < inboxSeenCap+10; i++ {
-		s.add("inbox-a" + strconv.Itoa(i))
+// A reconcile re-exporting more inbox beads than any fixed ledger cap
+// would hold must still replay none of them.
+func TestInboxTickReconcileOfManyBeadsReplaysNothing(t *testing.T) {
+	events, dispatched := inboxTailHarness(t)
+	mustWriteFile(t, events, "")
+	startInboxTailAtEOF(t, events)
+
+	const n = 5000
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = "inbox-a" + strconv.Itoa(i)
 	}
-	if len(s.order) != inboxSeenCap || len(s.set) != inboxSeenCap {
-		t.Fatalf("ledger size order=%d set=%d, want %d", len(s.order), len(s.set), inboxSeenCap)
+	mustAppendFile(t, events, eventLines(ids...))
+	inboxTick(false)
+	if len(*dispatched) != n {
+		t.Fatalf("first pass dispatched %d ids, want %d", len(*dispatched), n)
 	}
-	if s.set["inbox-a0"] {
-		t.Fatalf("oldest id should have aged out")
+	*dispatched = nil
+
+	var b strings.Builder
+	for _, id := range ids {
+		b.WriteString(`{"id":"` + id + `"}` + "\n")
+	}
+	mustWriteFile(t, events, b.String())
+	inboxTick(false)
+
+	if len(*dispatched) != 0 {
+		t.Fatalf("reconcile of %d beads re-announced %d of them, want none", n, len(*dispatched))
+	}
+}
+
+// A file rewritten shorter than the pre-ledger offset is not the content
+// that offset consumed, so its ids are not seeded as already announced.
+func TestInboxTickSkipsUpgradeSeedWhenFileShrankBelowOffset(t *testing.T) {
+	events, dispatched := inboxTailHarness(t)
+	mustWriteFile(t, events, eventLines("inbox-old1", "inbox-old2", "inbox-old3"))
+	startInboxTailAtEOF(t, events)
+
+	mustWriteFile(t, events, `{"id":"inbox-new1"}`+"\n")
+	inboxTick(false)
+
+	if want := []string{"inbox-new1"}; !reflect.DeepEqual(*dispatched, want) {
+		t.Fatalf("dispatched %v, want %v", *dispatched, want)
 	}
 }
